@@ -51,7 +51,7 @@ copies are not cleaned, and other synchronization paths may restore old metadata
 
 Publication remains asynchronous. There is no automated release/classifier
 synchronization in this change, including later iterations; no follow-up is
-scheduled. Before starting a non-dry release:
+scheduled. Before merging a release pull request:
 
 1. Record the intended `planned_tag` and an existing source endpoint. For the
    normal `scylla-4.x` release, resolve and record the remote branch commit:
@@ -62,8 +62,7 @@ scheduled. Before starting a non-dry release:
    ```
 
    The workflow creates the new tag during `release-prepare` and pushes it after
-   Maven publication; that future tag is unavailable for these checks. For a
-   historical rerun, use its existing remote target tag as `comparison_end`.
+   Maven publication; that future tag is unavailable for these checks.
    Choose an existing previous release tag as `previous_tag`, then review the
    full GitHub comparison `previous_tag...comparison_end` and associated merged
    PRs, including PRs already carrying the omission label. If there is no prior

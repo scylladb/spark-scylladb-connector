@@ -20,7 +20,8 @@ The workflow retains the current helper outside the repository before checking
 out a release target. Its pre-credential check requires the selected Makefile's
 release and dry-run recipes to use that helper instead of raw capture. Historical
 targets without guarded recipes fail before importing PGP credentials. SBT
-publication tasks, skip-test behavior, tag preparation and SCM pushes are unchanged.
+publication tasks, dry-run skip-test behavior and tag preparation are unchanged. Release
+pushes only the signed tag; see [the release steps](SIGNING.md#release-through-a-pull-request).
 
 `python3 -m unittest discover -s scripts/release -p 'test_*.py' -v` exercises capture
 with synthetic credentials and fake SBT/git commands, and release signing with

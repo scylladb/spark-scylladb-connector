@@ -185,11 +185,11 @@ Runs on every push and PR to `scylla-4.x`:
 
 Can also be triggered manually with custom database and Scala version inputs.
 
-### Release (`release.yml`)
+### Release (`release-pr.yml`, `release.yml`, `release-dry-run.yml`)
 
-Manual workflow for publishing to Maven Central. Options: `dry-run`, `skip-tests`, `target-tag` (for re-releases).
+Merging a version-only pull request from a `release/VERSION` branch publishes that version to Maven Central, pushes its signed tag and creates the GitHub release. Nothing is pushed to `scylla-4.x`; a second pull request reopens development. See [the release steps](scripts/release/SIGNING.md#release-through-a-pull-request).
 
-The workflow removes `-SNAPSHOT` from the version, creates a tag, publishes the signed artifact to Maven Central via Sonatype, then bumps the version for the next development iteration.
+**Release dry run** is a manual workflow that stages an unpublished deployment. Options: `skip-tests`, `target-tag`.
 
 ### Debugging CI Failures
 

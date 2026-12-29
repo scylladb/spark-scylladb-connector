@@ -1,35 +1,94 @@
 name: Release
 
+# Publishes a merged release/VERSION pull request. See scripts/release/SIGNING.md.
 on:
+  push:
+    branches: [scylla-4.x]
+    paths: [version.sbt]
   workflow_dispatch:
     inputs:
-      dry-run:
-        type: boolean
-        description: 'dry-run: run without publishing to Maven Central'
-        default: false
-
-      skip-tests:
-        type: boolean
-        description: 'skip-tests: do not run tests while releasing'
-        default: false
-
-      target-tag:
+      pr:
+        description: 'Merged release PR number, to recover a release that did not start publishing'
+        required: true
         type: string
-        description: 'target-tag: release target; historical targets must support repository signing and guarded logs'
-        default: scylla-4.x
+
+permissions:
+  contents: read
 
 jobs:
+  handoff:
+    name: Verify merged release PR
+    if: github.repository == 'scylladb/spark-scylladb-connector' && github.ref == 'refs/heads/scylla-4.x'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      release: ${{ steps.landing.outputs.release }}
+    steps:
+      - name: Checkout release tools
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify the merged PR and its successful validation
+        id: landing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PR: ${{ inputs.pr }}
+        run: python3 scripts/release/release_pr.py handoff "$RUNNER_TEMP/landed"
+
+      - name: Retain the verified release identity
+        if: steps.landing.outputs.release == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-landed
+          path: ${{ runner.temp }}/landed/
+          if-no-files-found: error
+          retention-days: 90
+
   release:
     name: Release
+    needs: handoff
+    if: needs.handoff.outputs.release == 'true'
     runs-on: ubuntu-latest
+    environment: release
+    concurrency:
+      group: release
+      cancel-in-progress: false
 
     permissions:
+      actions: read
       contents: write
       issues: read
+      pull-requests: read
 
     steps:
+      - name: Checkout Repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download the verified release identity
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-landed
+          path: ${{ runner.temp }}/landed
+
+      - name: Reverify the merged PR and its validation
+        id: landed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PR: ${{ inputs.pr }}
+        run: python3 scripts/release/release_pr.py publish-input "$RUNNER_TEMP/landed"
+
       - name: Check for open release blockers
-        if: inputs.dry-run == false
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -50,15 +109,10 @@ jobs:
           fi
           echo "No open release blockers found."
 
-      - name: Checkout Repository
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          fetch-depth: 0
-
       - name: Preserve repository signing policy
         run: |
           mkdir -m 700 "$RUNNER_TEMP/release-signing-policy"
-          cp scripts/release/signing.py scripts/release/publisher.asc "$RUNNER_TEMP/release-signing-policy/"
+          cp scripts/release/{signing.py,release_pr.py,release_project.py,publisher.asc} "$RUNNER_TEMP/release-signing-policy/"
           echo "RELEASE_SIGNING_HELPER=$RUNNER_TEMP/release-signing-policy/signing.py" >> "$GITHUB_ENV"
 
       - name: Preserve release capture helper
@@ -69,15 +123,10 @@ jobs:
           cp scripts/release/guard.py "$guard_dir/guard.py"
           echo "RELEASE_GUARD=$guard_dir/guard.py" >> "$GITHUB_ENV"
 
-      - name: Checkout Code One Commit Before ${{ inputs.target-tag }}
-        if: inputs.target-tag != 'scylla-4.x'
+      - name: Checkout the parent of the merged commit
         env:
-          RELEASE_TARGET_TAG: ${{ inputs.target-tag }}
-        run: make checkout-one-commit-before
-
-      - name: Checkout release branch
-        if: inputs.target-tag == 'scylla-4.x'
-        run: git switch -C scylla-4.x origin/scylla-4.x
+          BASE: ${{ steps.landed.outputs.base }}
+        run: git switch -C scylla-4.x "$BASE"
 
       - name: Check selected release log capture
         run: python3 "$RELEASE_GUARD" check
@@ -100,13 +149,22 @@ jobs:
       - name: Prepare release
         env:
           RELEASE_GPG_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
+          RELEASE_VERSION: ${{ steps.landed.outputs.version }}
         run: make release-prepare
 
       - name: Verify prepared release commits and tag with public key only
-        run: python3 "$RELEASE_SIGNING_HELPER" verify-release "$(git describe --tags --abbrev=0 --match 'v*')"
+        env:
+          VERSION: ${{ steps.landed.outputs.version }}
+        run: python3 "$RELEASE_SIGNING_HELPER" verify-release "v$VERSION"
+
+      - name: Require the prepared tag to match the merged PR
+        env:
+          VERSION: ${{ steps.landed.outputs.version }}
+          BASE: ${{ steps.landed.outputs.base }}
+          TREE: ${{ steps.landed.outputs.tree }}
+        run: python3 "$RUNNER_TEMP/release-signing-policy/release_pr.py" verify-tags "$VERSION" "$BASE" "$TREE"
 
       - name: Recheck for open release blockers
-        if: inputs.dry-run == false
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -128,9 +186,7 @@ jobs:
           echo "No open release blockers found."
 
       - name: Perform release
-        if: inputs.dry-run == false
         env:
-          RELEASE_SKIP_TESTS: ${{ inputs.skip-tests }}
           RELEASE_GPG_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
           PGP_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
           SONATYPE_USERNAME: ${{ secrets.SONATYPE_TOKEN_USERNAME }}
@@ -141,20 +197,6 @@ jobs:
           echo "::add-mask::${SONATYPE_PASSWORD}"
           make release
 
-      - name: Perform release dry-run
-        if: inputs.dry-run == true
-        env:
-          RELEASE_SKIP_TESTS: ${{ inputs.skip-tests }}
-          RELEASE_GPG_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
-          PGP_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
-          SONATYPE_USERNAME: ${{ secrets.SONATYPE_TOKEN_USERNAME }}
-          SONATYPE_PASSWORD: ${{ secrets.SONATYPE_TOKEN_PASSWORD }}
-        run: |
-          echo "::add-mask::${PGP_PASSPHRASE}"
-          echo "::add-mask::${SONATYPE_USERNAME}"
-          echo "::add-mask::${SONATYPE_PASSWORD}"
-          make release-dry-run
-
       - name: Upload release logs
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -162,14 +204,16 @@ jobs:
           name: sbt-stdout
           path: /tmp/spark-connector-release-logs/*.log
 
-      - name: Push changes to SCM
-        if: ${{ inputs.dry-run == false && inputs.target-tag == 'scylla-4.x' }}
+      # The signed release commit is published through its tag; scylla-4.x is not pushed.
+      - name: Push signed release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.landed.outputs.version }}
         run: |
-          git status && git log -3 scylla-4.x
-          git push origin scylla-4.x --follow-tags -v
+          gh auth setup-git
+          git push origin "refs/tags/v$VERSION"
 
       - name: Create GitHub release
-        if: inputs.dry-run == false
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -187,9 +231,12 @@ jobs:
             exit 0
           fi
 
+          # The previous release commit is reachable only through its tag.
+          previous=$(python3 "$RUNNER_TEMP/release-signing-policy/release_pr.py" previous-tag "${RELEASE_TAG#v}")
           gh release create "${RELEASE_TAG}" \
             --title "${RELEASE_TAG}" \
             --generate-notes \
+            ${previous:+--notes-start-tag "$previous"} \
             --verify-tag
 
       - name: Remove temporary release signing files
