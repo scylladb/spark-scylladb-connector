@@ -76,7 +76,8 @@ jobs:
       - name: Compile all modules
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: SCALA_VERSION=${{ inputs.scala-versions || '2-LATEST' }} make compile
+          SCALA_VERSION: ${{ inputs.scala-versions || '2-LATEST' }}
+        run: make compile
 
       - name: Cache compiled classes
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -250,7 +251,10 @@ jobs:
 
       - name: Generate matrix with alternating scala versions
         id: matrix
-        run: make generate-test-matrix DATABASES="${{ inputs.databases || 'scylla:LATEST,scylla:LTS-LATEST,cassandra:3-LATEST,cassandra:4-LATEST,cassandra:5-LATEST' }}" SCALA_VERSIONS="${{ inputs.scala-versions || '2-LATEST' }}"
+        env:
+          MATRIX_DATABASES: ${{ inputs.databases || 'scylla:LATEST,scylla:LTS-LATEST,cassandra:3-LATEST,cassandra:4-LATEST,cassandra:5-LATEST' }}
+          MATRIX_SCALA_VERSIONS: ${{ inputs.scala-versions || '2-LATEST' }}
+        run: make generate-test-matrix DATABASES="$MATRIX_DATABASES" SCALA_VERSIONS="$MATRIX_SCALA_VERSIONS"
 
   test:
     name: "${{ matrix.db-type }} ${{ matrix.db-version }} / scala ${{ matrix.scala }}"
