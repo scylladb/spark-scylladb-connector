@@ -87,7 +87,6 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
-          cache: sbt
 
       - name: Require the selected target to support repository signing
         run: python3 "$RELEASE_SIGNING_HELPER" check-target
