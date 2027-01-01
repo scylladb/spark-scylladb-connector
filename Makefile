@@ -331,7 +331,7 @@ release-prepare: ## Prepare release (version bump + tag)
 		echo "Current version $$CURRENT_VERSION is not a SNAPSHOT version"
 		exit 1
 	fi
-	RELEASE_VERSION=$${CURRENT_VERSION%-SNAPSHOT}
+	RELEASE_VERSION=$${RELEASE_VERSION:-$${CURRENT_VERSION%-SNAPSHOT}}
 	echo "Preparing release version $$RELEASE_VERSION"
 	echo 'ThisBuild / version := "'"$$RELEASE_VERSION"'"' > version.sbt
 	git add version.sbt

@@ -25,15 +25,16 @@ case "$*" in
       draft) echo '{"isDraft":true}' ;;
       *) exit 1 ;;
     esac ;;
-  'release create v4.1.4 --title v4.1.4 --generate-notes --verify-tag')
+  'release create v4.1.4 --title v4.1.4 --generate-notes --notes-start-tag v4.1.3 --verify-tag')
     [ "$MODE" != create-error ] ;;
   *) exit 99 ;;
 esac
 `, {mode: 0o755});
+    writeFileSync(join(dir, 'python3'), '#!/bin/sh\n[ "$2 $3" = "previous-tag 4.1.4" ] && echo v4.1.3\n', {mode: 0o755});
     const calls = join(dir, 'calls');
     const result = spawnSync('bash', ['-c', script], {encoding: 'utf8',
       env: {...process.env, PATH: `${dir}:${process.env.PATH}`, MODE: mode,
-        CALLS: calls, GITHUB_REPOSITORY: 'scylladb/spark-scylladb-connector'}});
+        CALLS: calls, RUNNER_TEMP: dir, GITHUB_REPOSITORY: 'scylladb/spark-scylladb-connector'}});
     return {...result, calls: readFileSync(calls, 'utf8')};
   } finally {
     rmSync(dir, {recursive: true, force: true});
@@ -44,10 +45,10 @@ test('new releases verify the remote tag and generate filtered notes after publi
   const result = release('new');
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.calls, /api .*git\/ref\/tags\/v4\.1\.4/);
-  assert.match(result.calls, /release create .*--generate-notes --verify-tag/);
-  assert.equal(step.if, 'inputs.dry-run == false');
-  assert.ok(workflow.indexOf('- name: Perform release\n') < workflow.indexOf('- name: Push changes to SCM\n'));
-  assert.ok(workflow.indexOf('- name: Push changes to SCM\n') < workflow.indexOf('- name: Create GitHub release\n'));
+  assert.match(result.calls, /release create .*--generate-notes --notes-start-tag v4\.1\.3 --verify-tag/);
+  assert.equal(step.if, undefined);
+  assert.ok(workflow.indexOf('- name: Perform release\n') < workflow.indexOf('- name: Push signed release tag\n'));
+  assert.ok(workflow.indexOf('- name: Push signed release tag\n') < workflow.indexOf('- name: Create GitHub release\n'));
   const config = readFileSync('.github/release.yml', 'utf8');
   assert.match(config, /changelog:\n  exclude:\n    labels:\n      - omit-from-release-notes/);
   assert.doesNotMatch(config, /authors:|chore|dependencies/);

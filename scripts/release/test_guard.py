@@ -376,23 +376,24 @@ raise SystemExit(int(os.environ.get('FAKE_SBT_STATUS', '0')))
                     guard.check_policy(selected)
 
     def test_workflow_preserves_helper_before_checkouts_and_checks_before_credentials(self):
-        workflow = (ROOT / ".github/workflows/release.yml").read_text()
-        preserve = workflow.index("name: Preserve release capture helper")
-        target_checkout = workflow.index("name: Checkout Code One Commit Before")
-        branch_checkout = workflow.index("name: Checkout release branch")
-        check = workflow.index("name: Check selected release log capture")
-        credentials = workflow.index("RELEASE_GPG_PRIVATE_KEY:")
-        self.assertLess(preserve, target_checkout)
-        self.assertLess(branch_checkout, check)
-        self.assertLess(check, credentials)
-        self.assertLess(workflow.index("name: Require the selected target to support repository signing"),
-                        credentials)
-        self.assertIn('cp scripts/release/guard.py "$guard_dir/guard.py"', workflow)
-        self.assertIn('run: python3 "$RELEASE_GUARD" check', workflow)
-        self.assertIn("if: always()", workflow)
-        self.assertIn("path: /tmp/spark-connector-release-logs/*.log", workflow)
-        self.assertEqual(2, workflow.count('echo "::add-mask::${SONATYPE_PASSWORD}"'))
-        self.assertIn("git push origin scylla-4.x --follow-tags -v", workflow)
+        checkouts = {"release": ("Checkout the parent of the merged commit",) * 2,
+                     "release-dry-run": ("Checkout Code One Commit Before", "Checkout release branch")}
+        for name, (first_checkout, last_checkout) in checkouts.items():
+            with self.subTest(workflow=name):
+                workflow = (ROOT / f".github/workflows/{name}.yml").read_text()
+                preserve = workflow.index("name: Preserve release capture helper")
+                check = workflow.index("name: Check selected release log capture")
+                credentials = workflow.index("RELEASE_GPG_PRIVATE_KEY:")
+                self.assertLess(preserve, workflow.index("name: " + first_checkout))
+                self.assertLess(workflow.index("name: " + last_checkout), check)
+                self.assertLess(check, credentials)
+                self.assertLess(workflow.index("name: Require the selected target to support repository signing"),
+                                credentials)
+                self.assertIn('cp scripts/release/guard.py "$guard_dir/guard.py"', workflow)
+                self.assertIn('run: python3 "$RELEASE_GUARD" check', workflow)
+                self.assertIn("if: always()", workflow)
+                self.assertIn("path: /tmp/spark-connector-release-logs/*.log", workflow)
+                self.assertEqual(1, workflow.count('echo "::add-mask::${SONATYPE_PASSWORD}"'))
 
     def test_retained_helper_survives_real_target_checkout_and_rejects_legacy_recipe(self):
         checkout = self.directory / "checkout"

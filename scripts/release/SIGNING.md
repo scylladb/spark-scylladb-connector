@@ -22,6 +22,60 @@ written to a temporary file or included in command-line arguments. Each signing
 step receives its secret explicitly; setup does not write it into `GITHUB_ENV`. Git configuration is job-specific
 and inherited by release commands. Always run `signing.py cleanup` after a CI job.
 
+## Release through a pull request
+
+Releases are published from a merged, version-only pull request. Nothing is pushed
+to `scylla-4.x`: the signed release commit is published through its tag.
+
+1. From a clean checkout of current `scylla-4.x`, generate the version change and push
+   it to a `release/VERSION` branch of this repository (not a fork):
+
+   ```sh
+   git switch -c release/4.1.5 origin/scylla-4.x
+   python3 scripts/release/release_pr.py prepare --version 4.1.5
+   git commit -am 'Release 4.1.5'
+   git push origin release/4.1.5
+   ```
+
+2. Open the pull request against `scylla-4.x`. Keep exactly one commit. **Release PR**
+   (`release-pr.yml`) recomputes the change from the base revision and rejects any other
+   difference, checks release blockers, runs the unit and release helper tests, and
+   builds the published artifacts unsigned. It has no release credentials. Also check
+   the [release notes](../../doc/release-notes.md#before-publishing-new-notes).
+3. After approval and a successful **Release PR validation** job, use **Squash and
+   merge**. The organization requires signed commits, which GitHub's rebase merge does
+   not create. If `scylla-4.x` advanced, update the branch and let validation run again
+   first.
+4. The merge starts **Release** (`release.yml`). Its `handoff` job checks the PR, the
+   exact merged source and the successful validation of that PR head. The `release` job
+   uses the `release` environment and repeats those checks before importing keys.
+5. `make release-prepare` creates the signed release commit and tag from the parent of
+   the merged commit. Publication stops unless the tagged source equals the merged PR
+   exactly. After Central accepts the release, only the tag is pushed and the GitHub
+   release is created. `scylla-4.x` may advance meanwhile without affecting the release.
+6. Reopen development with an ordinary reviewed PR. Another release cannot be prepared
+   until it merges:
+
+   ```sh
+   python3 scripts/release/release_pr.py prepare-next --version 4.1.6-SNAPSHOT
+   ```
+
+If a merged release never started publishing, dispatch **Release** from `scylla-4.x`
+with its PR number. The same checks apply. Do not use this after a partial publication.
+First check Central for the version and GitHub for the tag:
+
+* If Central has the version but the tag was not pushed, do not publish it again. Create
+  the signed tag for the source of the merged PR with the isolated invocation below,
+  starting from the parent of the merged commit, and push only that tag.
+* If only the GitHub release is missing, run
+  `gh release create vX.Y.Z --title vX.Y.Z --generate-notes --verify-tag`.
+
+**Release dry run** (`release-dry-run.yml`) signs and stages an unpublished deployment
+from `scylla-4.x` or the predecessor of a historical `target-tag`. It has read-only
+repository permissions and cannot push or publish.
+
+## Signing policy
+
 Before importing credentials, `signing.py check-target` loads the selected build
 with SBT and validates the effective signing settings in every project. It checks
 the signing fingerprint, GPG selection, disabled passphrase fallback, wrapper

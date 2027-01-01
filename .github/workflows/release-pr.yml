@@ -1,0 +1,102 @@
+name: Release PR
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [scylla-4.x]
+
+permissions:
+  contents: read
+  issues: read
+
+concurrency:
+  group: release-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    name: Check version-only change
+    if: startsWith(github.head_ref, 'release/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      target: ${{ steps.candidate.outputs.target }}
+    steps:
+      - name: Checkout trusted base helpers
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate release PR
+        id: candidate
+        run: python3 scripts/release/release_pr.py validate-pr
+
+  checks:
+    name: Test and build release
+    needs: candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout exact release PR head
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ needs.candidate.outputs.target }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check for open release blockers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          blocker=$(gh issue list \
+            --repo "${GITHUB_REPOSITORY}" \
+            --state open \
+            --label release-blocker \
+            --limit 1 \
+            --json title,url \
+            --jq '.[0] // empty')
+          if [[ -n "${blocker}" ]]; then
+            blocker_title=$(jq -r '.title' <<< "${blocker}")
+            blocker_url=$(jq -r '.url' <<< "${blocker}")
+            echo "::error title=Release blocked::${blocker_title} (${blocker_url})"
+            echo "Open release blocker: ${blocker_title} (${blocker_url})"
+            exit 1
+          fi
+          echo "No open release blockers found."
+
+      # Use the JDK that release.yml publishes with.
+      - name: Set up Java
+        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: sbt
+
+      - name: Validate release tooling and effective signing settings
+        run: |
+          python3 scripts/release/guard.py check
+          python3 -m unittest discover -s scripts/release -p 'test_*.py' -v
+          python3 scripts/release/signing.py check-target
+
+      # Build every published artifact for each Scala version, unsigned.
+      - name: Test and build without release credentials
+        run: ./sbt/sbt +test +publishLocal
+
+  validation:
+    # release_pr.py requires this exact job name before publication.
+    name: Release PR validation
+    needs: [candidate, checks]
+    if: always() && startsWith(github.head_ref, 'release/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all release checks
+        env:
+          CANDIDATE: ${{ needs.candidate.result }}
+          CHECKS: ${{ needs.checks.result }}
+        run: |
+          test "$CANDIDATE" = success
+          test "$CHECKS" = success

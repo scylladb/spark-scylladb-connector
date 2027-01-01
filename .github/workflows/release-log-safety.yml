@@ -6,6 +6,8 @@ on:
       - Makefile
       - scripts/release/**
       - .github/workflows/release.yml
+      - .github/workflows/release-dry-run.yml
+      - .github/workflows/release-pr.yml
       - .github/workflows/release-log-safety.yml
       - build.sbt
   push:
@@ -14,6 +16,8 @@ on:
       - Makefile
       - scripts/release/**
       - .github/workflows/release.yml
+      - .github/workflows/release-dry-run.yml
+      - .github/workflows/release-pr.yml
       - .github/workflows/release-log-safety.yml
       - build.sbt
 

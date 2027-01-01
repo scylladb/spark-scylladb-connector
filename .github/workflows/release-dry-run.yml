@@ -1,0 +1,105 @@
+name: Release dry run
+
+# Stages an unpublished Central deployment. It cannot push or publish.
+on:
+  workflow_dispatch:
+    inputs:
+      skip-tests:
+        type: boolean
+        description: 'skip-tests: do not run tests while releasing'
+        default: false
+
+      target-tag:
+        type: string
+        description: 'target-tag: release target; historical targets must support repository signing and guarded logs'
+        default: scylla-4.x
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Release dry run
+    runs-on: ubuntu-latest
+    environment: release
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Preserve repository signing policy
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/release-signing-policy"
+          cp scripts/release/signing.py scripts/release/publisher.asc "$RUNNER_TEMP/release-signing-policy/"
+          echo "RELEASE_SIGNING_HELPER=$RUNNER_TEMP/release-signing-policy/signing.py" >> "$GITHUB_ENV"
+
+      - name: Preserve release capture helper
+        run: |
+          set -euo pipefail
+          guard_dir="${RUNNER_TEMP}/spark-release-guard"
+          mkdir -p "$guard_dir"
+          cp scripts/release/guard.py "$guard_dir/guard.py"
+          echo "RELEASE_GUARD=$guard_dir/guard.py" >> "$GITHUB_ENV"
+
+      - name: Checkout Code One Commit Before ${{ inputs.target-tag }}
+        if: inputs.target-tag != 'scylla-4.x'
+        env:
+          RELEASE_TARGET_TAG: ${{ inputs.target-tag }}
+        run: make checkout-one-commit-before
+
+      - name: Checkout release branch
+        if: inputs.target-tag == 'scylla-4.x'
+        run: git switch -C scylla-4.x origin/scylla-4.x
+
+      - name: Check selected release log capture
+        run: python3 "$RELEASE_GUARD" check
+
+      - name: Set up Java
+        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Require the selected target to support repository signing
+        run: python3 "$RELEASE_SIGNING_HELPER" check-target
+
+      - name: Configure protected repository signing subkey
+        env:
+          RELEASE_GPG_PRIVATE_KEY: ${{ secrets.PGP_SECRET }}
+          RELEASE_GPG_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
+        run: python3 "$RELEASE_SIGNING_HELPER" configure
+
+      - name: Prepare release
+        env:
+          RELEASE_GPG_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
+        run: make release-prepare
+
+      - name: Verify prepared release commits and tag with public key only
+        run: python3 "$RELEASE_SIGNING_HELPER" verify-release "$(git describe --tags --abbrev=0 --match 'v*')"
+
+      - name: Perform release dry-run
+        env:
+          RELEASE_SKIP_TESTS: ${{ inputs.skip-tests }}
+          RELEASE_GPG_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
+          PGP_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
+          SONATYPE_USERNAME: ${{ secrets.SONATYPE_TOKEN_USERNAME }}
+          SONATYPE_PASSWORD: ${{ secrets.SONATYPE_TOKEN_PASSWORD }}
+        run: |
+          echo "::add-mask::${PGP_PASSPHRASE}"
+          echo "::add-mask::${SONATYPE_USERNAME}"
+          echo "::add-mask::${SONATYPE_PASSWORD}"
+          make release-dry-run
+
+      - name: Upload release logs
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: sbt-stdout
+          path: /tmp/spark-connector-release-logs/*.log
+
+      - name: Remove temporary release signing files
+        if: always() && env.RELEASE_SIGNING_DIR != ''
+        run: python3 "$RELEASE_SIGNING_HELPER" cleanup
